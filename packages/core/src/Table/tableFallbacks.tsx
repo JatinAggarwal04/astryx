@@ -11,8 +11,12 @@
  *   not change.
  */
 
-import type {ReactElement} from 'react';
+import {Component, type ReactElement, type ReactNode} from 'react';
+import * as stylex from '@stylexjs/stylex';
+import {Icon} from '../Icon/Icon';
 import {Skeleton} from '../Skeleton/Skeleton';
+import {devError} from '../utils/devWarning';
+import {spacingVars} from '../theme/tokens.stylex';
 import {VisuallyHidden} from '../VisuallyHidden/VisuallyHidden';
 import {
   registerEnglishFallback,
@@ -40,11 +44,24 @@ export interface TableCellFallback {
   ) => boolean;
 }
 
-export type TableFallback = TableLoadingFallback | TableCellFallback;
+/** An error boundary around each product row's cells. */
+export interface TableRowFallback {
+  readonly kind: 'row';
+  readonly renderError?: (
+    error: unknown,
+    item: Record<string, unknown>,
+  ) => ReactNode;
+  /** Reports a failure to the caller's current `onError`. */
+  readonly report: (error: unknown, item: Record<string, unknown>) => void;
+}
+
+export type TableFallback =
+  TableLoadingFallback | TableCellFallback | TableRowFallback;
 
 export interface ResolvedTableFallbacks {
   readonly loading?: TableLoadingFallback;
   readonly cell?: TableCellFallback;
+  readonly row?: TableRowFallback;
   /** The kinds a later plugin declared again; Table ignores those. */
   readonly duplicates: ReadonlyArray<TableFallback['kind']>;
 }
@@ -80,6 +97,7 @@ export function resolveTableFallbacks(
 ): ResolvedTableFallbacks {
   let loading: TableLoadingFallback | undefined;
   let cell: TableCellFallback | undefined;
+  let row: TableRowFallback | undefined;
   const duplicates: TableFallback['kind'][] = [];
   for (const plugin of plugins) {
     const fallback = getTableFallback(plugin);
@@ -92,15 +110,24 @@ export function resolveTableFallbacks(
       } else {
         duplicates.push('loading');
       }
-    } else if (cell == null) {
-      cell = fallback;
+    } else if (fallback.kind === 'cell') {
+      if (cell == null) {
+        cell = fallback;
+      } else {
+        duplicates.push('cell');
+      }
+    } else if (row == null) {
+      row = fallback;
     } else {
-      duplicates.push('cell');
+      duplicates.push('row');
     }
   }
-  return loading == null && cell == null && duplicates.length === 0
+  return loading == null &&
+    cell == null &&
+    row == null &&
+    duplicates.length === 0
     ? NO_FALLBACKS
-    : {loading, cell, duplicates};
+    : {loading, cell, row, duplicates};
 }
 
 // Varied widths read as text; the pattern follows the column.
@@ -146,4 +173,138 @@ export function TablePendingCell({
       <VisuallyHidden>{t('@astryx.table.cellLoading')}</VisuallyHidden>
     </>
   );
+}
+
+const errorStyles = stylex.create({
+  content: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: spacingVars['--spacing-1'],
+  },
+});
+
+/** The default content of a failed row: a decorative icon and the row error text. */
+function TableRowErrorDefault(): ReactElement {
+  const t = useComponentTranslator();
+  return (
+    <span {...stylex.props(errorStyles.content)}>
+      <Icon icon="error" color="error" size="sm" />
+      {t('@astryx.table.rowError')}
+    </span>
+  );
+}
+
+function TableRowErrorCaller({
+  fallback,
+  error,
+  item,
+}: {
+  fallback: TableRowFallback;
+  error: unknown;
+  item: Record<string, unknown>;
+}): ReactNode {
+  return fallback.renderError?.(error, item) ?? <TableRowErrorDefault />;
+}
+
+interface TableRowErrorContentState {
+  failed: boolean;
+}
+
+/** The caller's error content, or the default when that content throws. */
+class TableRowErrorContent extends Component<
+  {fallback: TableRowFallback; error: unknown; item: Record<string, unknown>},
+  TableRowErrorContentState
+> {
+  state: TableRowErrorContentState = {failed: false};
+
+  static getDerivedStateFromError(): TableRowErrorContentState {
+    return {failed: true};
+  }
+
+  componentDidCatch(error: unknown): void {
+    devError(
+      'Table',
+      `renderError threw, so the row shows the default error content: ${String(error)}`,
+    );
+  }
+
+  render(): ReactNode {
+    return this.state.failed ? (
+      <TableRowErrorDefault />
+    ) : (
+      <TableRowErrorCaller
+        fallback={this.props.fallback}
+        error={this.props.error}
+        item={this.props.item}
+      />
+    );
+  }
+}
+
+interface TableRowBoundaryProps {
+  fallback: TableRowFallback;
+  item: Record<string, unknown>;
+  /** The resolved columns; a new column set retries a failed row. */
+  columns: unknown;
+  /** Every mounted cell of the row, so the error cell spans the row. */
+  cellCount: number;
+  /** Renders the error cell with the Table's own cell component. */
+  renderErrorCell: (colSpan: number, content: ReactNode) => ReactNode;
+  children: ReactNode;
+}
+
+interface TableRowBoundaryState {
+  error: {value: unknown} | null;
+  item: Record<string, unknown>;
+  columns: unknown;
+}
+
+/**
+ * The error boundary inside a product row, around its cells. A failed row
+ * shows one error cell across its columns and renders its cells again when
+ * its item or the columns change.
+ */
+export class TableRowBoundary extends Component<
+  TableRowBoundaryProps,
+  TableRowBoundaryState
+> {
+  state: TableRowBoundaryState = {
+    error: null,
+    item: this.props.item,
+    columns: this.props.columns,
+  };
+
+  static getDerivedStateFromError(
+    error: unknown,
+  ): Partial<TableRowBoundaryState> {
+    return {error: {value: error}};
+  }
+
+  static getDerivedStateFromProps(
+    props: TableRowBoundaryProps,
+    state: TableRowBoundaryState,
+  ): Partial<TableRowBoundaryState> | null {
+    return props.item === state.item && props.columns === state.columns
+      ? null
+      : {error: null, item: props.item, columns: props.columns};
+  }
+
+  componentDidCatch(error: unknown): void {
+    this.props.fallback.report(error, this.props.item);
+  }
+
+  render(): ReactNode {
+    const {error} = this.state;
+    if (error == null) {
+      return this.props.children;
+    }
+    return this.props.renderErrorCell(
+      this.props.cellCount,
+      <TableRowErrorContent
+        fallback={this.props.fallback}
+        error={error.value}
+        item={this.props.item}
+      />,
+    );
+  }
 }
