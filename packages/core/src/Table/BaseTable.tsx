@@ -89,6 +89,12 @@ import {mergeProps} from '../utils';
 import {useMergedRefs} from '../hooks/useMergedRefs';
 import {internByIdentity} from './internByIdentity';
 import {
+  isTableFallbackPlugin,
+  resolveTableFallbacks,
+  TablePlaceholderLine,
+} from './tableFallbacks';
+import {useBusyAnnouncement} from '../hooks/useBusyAnnouncement';
+import {
   readsRowCount,
   readsRowIndex,
   runPluginTransform,
@@ -654,7 +660,23 @@ function BaseTableInner<T extends Record<string, unknown>>({
 }: BaseTableProps<T> & {ref?: Ref<HTMLTableElement>}): ReactElement {
   const t = useComponentTranslator();
   // Use stable empty array when no plugins provided
-  const plugins = pluginsProp ?? (EMPTY_PLUGINS as TablePlugin<T>[]);
+  const allPlugins = pluginsProp ?? (EMPTY_PLUGINS as TablePlugin<T>[]);
+  // Table renders the fallbacks that the loading, cell and row hooks declare.
+  const fallbacks = useMemo(
+    () => resolveTableFallbacks(allPlugins),
+    [allPlugins],
+  );
+  // A fallback plugin has no transforms. Without it the rows keep the same
+  // plugin array, so a fallback change does not re-render each row.
+  const plugins = useMemo(
+    () =>
+      allPlugins.some(isTableFallbackPlugin)
+        ? internByIdentity(
+            allPlugins.filter(plugin => !isTableFallbackPlugin(plugin)),
+          )
+        : allPlugins,
+    [allPlugins],
+  );
 
   // Admission is resolved before any section renders.
   const runtime = useMemo(() => createTableRuntime(), []);
@@ -853,6 +875,26 @@ function BaseTableInner<T extends Record<string, unknown>>({
     ScrollWrapper != null &&
     isTableScrollWrapperOwned(ScrollWrapper);
   const isLoading = isLoadingAdmitted && (loadingSnapshot & 1) === 1;
+  // Fallbacks apply in data mode only.
+  const hasFallbacks =
+    fallbacks.loading != null || fallbacks.duplicates.length > 0;
+  useDevWarningPerMessage(
+    'Table',
+    'The loading, cell placeholder and error boundary plugins apply only to a Table with data. In children mode, Table ignores them.',
+    mode === 'children' && hasFallbacks,
+  );
+  useDevWarningPerMessage(
+    'Table',
+    `More than one plugin declares the ${fallbacks.duplicates.join(', ')} fallback. Table uses the first one in plugin order and ignores the rest.`,
+    mode === 'data' && fallbacks.duplicates.length > 0,
+  );
+  const loadingFallback = mode === 'data' ? fallbacks.loading : undefined;
+  const isLoadingState = loadingFallback?.isLoading === true;
+  useBusyAnnouncement(
+    isLoadingState,
+    t('@astryx.table.loading'),
+    runtime.viewport,
+  );
   // While any admitted source may load more rows, the total is unknown.
   const hasMoreRows = isLoadingAdmitted && (loadingSnapshot & 2) === 2;
 
@@ -1080,6 +1122,41 @@ function BaseTableInner<T extends Record<string, unknown>>({
     // mounted columns.
     const mountedCellCount = columnLayout?.cellCount ?? resolvedColumns.length;
     const hasColumns = resolvedColumns.length > 0;
+    // Placeholder rows hold one placeholder cell per mounted column, with the
+    // column's alignment. They are not product rows: no transforms, keys,
+    // indices or row state, and hidden from assistive technology.
+    const renderPlaceholderRows = (count: number) =>
+      Array.from({length: count}, (_, rowIndex) => {
+        const renderPlaceholderCell = (
+          column: TableColumn<T> | undefined,
+          columnIndex: number,
+        ) => (
+          <CellComponent
+            key={column?.key ?? columnIndex}
+            style={column?.align ? {textAlign: column.align} : undefined}>
+            <TablePlaceholderLine
+              columnIndex={columnIndex}
+              rowIndex={rowIndex}
+            />
+          </CellComponent>
+        );
+        return (
+          <TableRowPlacementContext
+            key={`placeholder:${rowIndex}`}
+            value={bodyRowPlacement(rowIndex)}>
+            <RowComponent aria-hidden="true">
+              {!hasColumns
+                ? renderPlaceholderCell(undefined, 0)
+                : columnLayout == null
+                  ? resolvedColumns.map(renderPlaceholderCell)
+                  : columnLayout.mapColumns(
+                      resolvedColumns,
+                      renderPlaceholderCell,
+                    )}
+            </RowComponent>
+          </TableRowPlacementContext>
+        );
+      });
 
     // The table is at least as wide as the column floors require and at least
     // as wide as any minWidth the consumer (or a plugin) set: whichever is
@@ -1100,6 +1177,7 @@ function BaseTableInner<T extends Record<string, unknown>>({
     return (
       <table
         ref={tableRef}
+        {...(isLoadingState ? {'aria-busy': true} : null)}
         {...(windowPlan.isWindowed
           ? {
               'aria-rowcount': hasMoreRows
@@ -1235,22 +1313,24 @@ function BaseTableInner<T extends Record<string, unknown>>({
                     }
                     return rows;
                   })
-                : data != null &&
-                  emptyState !== false &&
-                  // While the first rows load, the default "no data" message
-                  // would be wrong. Caller-owned empty content still shows.
-                  !(isLoading && emptyState == null) && (
-                    <tr>
-                      <td colSpan={mountedCellCount}>
-                        {emptyState ?? (
-                          <EmptyState
-                            title={t('@astryx.table.noData')}
-                            isCompact
-                          />
-                        )}
-                      </td>
-                    </tr>
-                  )}
+                : isLoadingState
+                  ? renderPlaceholderRows(loadingFallback.rowCount)
+                  : data != null &&
+                    emptyState !== false &&
+                    // While the first rows load, the default "no data" message
+                    // would be wrong. Caller-owned empty content still shows.
+                    !(isLoading && emptyState == null) && (
+                      <tr>
+                        <td colSpan={mountedCellCount}>
+                          {emptyState ?? (
+                            <EmptyState
+                              title={t('@astryx.table.noData')}
+                              isCompact
+                            />
+                          )}
+                        </td>
+                      </tr>
+                    )}
             </TableBody>
           </>
         )}
