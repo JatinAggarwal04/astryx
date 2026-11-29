@@ -13,8 +13,16 @@
 
 import type {ReactElement} from 'react';
 import {Skeleton} from '../Skeleton/Skeleton';
+import {VisuallyHidden} from '../VisuallyHidden/VisuallyHidden';
+import {
+  registerEnglishFallback,
+  useComponentTranslator,
+} from '../i18n/useComponentTranslator';
+import english from '../i18n/generated-english/Table/tableFallbacks.generated';
 import {sharedKey} from '../utils/sharedRealm';
 import type {TablePlugin} from './types';
+
+registerEnglishFallback(english);
 
 /** Placeholder rows while the Table loads with no rows. */
 export interface TableLoadingFallback {
@@ -23,10 +31,20 @@ export interface TableLoadingFallback {
   readonly rowCount: number;
 }
 
-export type TableFallback = TableLoadingFallback;
+/** A placeholder in each body cell that is pending or suspends. */
+export interface TableCellFallback {
+  readonly kind: 'cell';
+  readonly isPending?: (
+    item: Record<string, unknown>,
+    columnKey: string,
+  ) => boolean;
+}
+
+export type TableFallback = TableLoadingFallback | TableCellFallback;
 
 export interface ResolvedTableFallbacks {
   readonly loading?: TableLoadingFallback;
+  readonly cell?: TableCellFallback;
   /** The kinds a later plugin declared again; Table ignores those. */
   readonly duplicates: ReadonlyArray<TableFallback['kind']>;
 }
@@ -61,6 +79,7 @@ export function resolveTableFallbacks(
   plugins: ReadonlyArray<object>,
 ): ResolvedTableFallbacks {
   let loading: TableLoadingFallback | undefined;
+  let cell: TableCellFallback | undefined;
   const duplicates: TableFallback['kind'][] = [];
   for (const plugin of plugins) {
     const fallback = getTableFallback(plugin);
@@ -73,11 +92,15 @@ export function resolveTableFallbacks(
       } else {
         duplicates.push('loading');
       }
+    } else if (cell == null) {
+      cell = fallback;
+    } else {
+      duplicates.push('cell');
     }
   }
-  return loading == null && duplicates.length === 0
+  return loading == null && cell == null && duplicates.length === 0
     ? NO_FALLBACKS
-    : {loading, duplicates};
+    : {loading, cell, duplicates};
 }
 
 // Varied widths read as text; the pattern follows the column.
@@ -102,5 +125,25 @@ export function TablePlaceholderLine({
       radius={1}
       index={rowIndex}
     />
+  );
+}
+
+/**
+ * A pending or suspended cell's content: the placeholder line, and the cell
+ * loading text for a person who reads the cell with a screen reader.
+ */
+export function TablePendingCell({
+  columnIndex,
+  rowIndex,
+}: {
+  columnIndex: number;
+  rowIndex: number;
+}): ReactElement {
+  const t = useComponentTranslator();
+  return (
+    <>
+      <TablePlaceholderLine columnIndex={columnIndex} rowIndex={rowIndex} />
+      <VisuallyHidden>{t('@astryx.table.cellLoading')}</VisuallyHidden>
+    </>
   );
 }

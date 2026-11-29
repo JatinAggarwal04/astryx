@@ -38,7 +38,7 @@ import {
   type TableColumnLayout,
 } from './tableColumnWindowing';
 import {TableContext} from './TableContext';
-import {use} from 'react';
+import {Suspense, use} from 'react';
 import {
   getWindowFallbackReason,
   isFixedHeightColumn,
@@ -91,7 +91,9 @@ import {internByIdentity} from './internByIdentity';
 import {
   isTableFallbackPlugin,
   resolveTableFallbacks,
+  TablePendingCell,
   TablePlaceholderLine,
+  type TableCellFallback,
 } from './tableFallbacks';
 import {useBusyAnnouncement} from '../hooks/useBusyAnnouncement';
 import {
@@ -249,6 +251,68 @@ interface TableBodyCellProps<T extends Record<string, unknown>> {
   hasLogicalPosition: boolean;
   /** While columns window, a cell carries its full-table column position. */
   hasColumnPosition: boolean;
+  /** The cell placeholder fallback, when a plugin declares one. */
+  cellFallback: TableCellFallback | undefined;
+}
+
+interface TableBodyCellContentProps<T extends Record<string, unknown>> {
+  item: T;
+  column: TableColumn<T>;
+  context: TableRowContext;
+  textOverflow: 'wrap' | 'truncate';
+  hasLogicalPosition: boolean;
+}
+
+/** The content of one body cell: its renderer's output. */
+function renderBodyCellContent<T extends Record<string, unknown>>({
+  item,
+  column: col,
+  context,
+  textOverflow,
+  hasLogicalPosition,
+}: TableBodyCellContentProps<T>): ReactNode {
+  const isDefaultRenderer = !col.renderCell;
+  const renderLogicalPosition = hasLogicalPosition
+    ? getLogicalPositionRenderer(col)
+    : undefined;
+  const rawContent: ReactNode =
+    renderLogicalPosition != null
+      ? renderLogicalPosition(context.logicalIndex)
+      : isDefaultRenderer
+        ? defaultCellRenderer(item, col.key)
+        : (col.renderCell?.(item) ?? null);
+
+  // In truncate mode, wrap default-rendered string content in
+  // <Text maxLines={1}> for smart tooltips that only appear
+  // when text is actually overflowing. In wrap mode (default),
+  // content renders as-is — the cell's CSS handles wrapping.
+  if (
+    isDefaultRenderer &&
+    textOverflow === 'truncate' &&
+    typeof rawContent === 'string' &&
+    rawContent.length > 0
+  ) {
+    // Many cells mount at once, so each measures its truncation on its
+    // first hover, tap or focus, which is when its tooltip can first show.
+    return (
+      <TextMeasureOnInterestContext value={true}>
+        <Text type="body" maxLines={1}>
+          {rawContent}
+        </Text>
+      </TextMeasureOnInterestContext>
+    );
+  }
+  return rawContent;
+}
+
+/**
+ * A cell's content as its own component, so a suspense boundary inside the
+ * cell element catches the renderer when it suspends.
+ */
+function TableBodyCellContent<T extends Record<string, unknown>>(
+  props: TableBodyCellContentProps<T>,
+): ReactNode {
+  return renderBodyCellContent(props);
 }
 
 /** One body cell. Equal props skip the cell's plugin transforms and render. */
@@ -263,6 +327,7 @@ function TableBodyCell<T extends Record<string, unknown>>({
   CellComponent,
   hasLogicalPosition,
   hasColumnPosition,
+  cellFallback,
 }: TableBodyCellProps<T>): ReactElement {
   // Apply column alignment to body cells
   const initialCellHtmlProps: Record<string, unknown> = hasColumnPosition
@@ -289,42 +354,35 @@ function TableBodyCell<T extends Record<string, unknown>>({
     columns,
   );
 
-  const isDefaultRenderer = !col.renderCell;
-  let rawContent: ReactNode = null;
+  let content: ReactNode = null;
   if (!cellRenderProps.isContentSuppressed) {
-    const renderLogicalPosition = hasLogicalPosition
-      ? getLogicalPositionRenderer(col)
-      : undefined;
-    rawContent =
-      renderLogicalPosition != null
-        ? renderLogicalPosition(context.logicalIndex)
-        : isDefaultRenderer
-          ? defaultCellRenderer(item, col.key)
-          : (col.renderCell?.(item) ?? null);
-  }
-
-  // In truncate mode, wrap default-rendered string content in
-  // <Text maxLines={1}> for smart tooltips that only appear
-  // when text is actually overflowing. In wrap mode (default),
-  // content renders as-is — the cell's CSS handles wrapping.
-  let content: ReactNode;
-  if (
-    isDefaultRenderer &&
-    textOverflow === 'truncate' &&
-    typeof rawContent === 'string' &&
-    rawContent.length > 0
-  ) {
-    // Many cells mount at once, so each measures its truncation on its
-    // first hover, tap or focus, which is when its tooltip can first show.
-    content = (
-      <TextMeasureOnInterestContext value={true}>
-        <Text type="body" maxLines={1}>
-          {rawContent}
-        </Text>
-      </TextMeasureOnInterestContext>
-    );
-  } else {
-    content = rawContent;
+    const contentProps: TableBodyCellContentProps<T> = {
+      item,
+      column: col,
+      context,
+      textOverflow,
+      hasLogicalPosition,
+    };
+    if (cellFallback == null) {
+      content = renderBodyCellContent(contentProps);
+    } else {
+      // The placeholder sits inside the cell element, so the cell keeps the
+      // attributes and menu other plugins give it.
+      const placeholder = (
+        <TablePendingCell
+          columnIndex={columnIndex}
+          rowIndex={context.logicalIndex}
+        />
+      );
+      content =
+        cellFallback.isPending?.(item, col.key) === true ? (
+          placeholder
+        ) : (
+          <Suspense fallback={placeholder}>
+            <TableBodyCellContent<T> {...contentProps} />
+          </Suspense>
+        );
+    }
   }
 
   return (
@@ -368,6 +426,8 @@ interface TableRowProps<T extends Record<string, unknown>> {
   columnLayout?: TableColumnLayout;
   onRowFocus?: (key: string | number, focusTarget?: HTMLElement) => void;
   onRowBlur?: () => void;
+  /** The cell placeholder fallback, when a plugin declares one. */
+  cellFallback?: TableCellFallback;
 }
 
 /**
@@ -391,6 +451,7 @@ function TableRowInner<T extends Record<string, unknown>>({
   columnLayout,
   onRowFocus,
   onRowBlur,
+  cellFallback,
 }: TableRowProps<T>): ReactElement {
   // Only mounted rows build a row context.
   const context = useMemo<TableRowContext>(
@@ -422,6 +483,7 @@ function TableRowInner<T extends Record<string, unknown>>({
       CellComponent={CellComponent}
       hasLogicalPosition={rowHeight != null}
       hasColumnPosition={columnLayout != null}
+      cellFallback={cellFallback}
     />
   );
   const cells =
@@ -536,7 +598,8 @@ function areRowPropsEqual<T extends Record<string, unknown>>(
     prevProps.rowHeight !== nextProps.rowHeight ||
     prevProps.columnLayout !== nextProps.columnLayout ||
     prevProps.onRowFocus !== nextProps.onRowFocus ||
-    prevProps.onRowBlur !== nextProps.onRowBlur
+    prevProps.onRowBlur !== nextProps.onRowBlur ||
+    prevProps.cellFallback !== nextProps.cellFallback
   ) {
     return false;
   }
@@ -877,7 +940,9 @@ function BaseTableInner<T extends Record<string, unknown>>({
   const isLoading = isLoadingAdmitted && (loadingSnapshot & 1) === 1;
   // Fallbacks apply in data mode only.
   const hasFallbacks =
-    fallbacks.loading != null || fallbacks.duplicates.length > 0;
+    fallbacks.loading != null ||
+    fallbacks.cell != null ||
+    fallbacks.duplicates.length > 0;
   useDevWarningPerMessage(
     'Table',
     'The loading, cell placeholder and error boundary plugins apply only to a Table with data. In children mode, Table ignores them.',
@@ -889,6 +954,7 @@ function BaseTableInner<T extends Record<string, unknown>>({
     mode === 'data' && fallbacks.duplicates.length > 0,
   );
   const loadingFallback = mode === 'data' ? fallbacks.loading : undefined;
+  const cellFallback = mode === 'data' ? fallbacks.cell : undefined;
   const isLoadingState = loadingFallback?.isLoading === true;
   useBusyAnnouncement(
     isLoadingState,
@@ -1307,6 +1373,7 @@ function BaseTableInner<T extends Record<string, unknown>>({
                                   ? firstRowAriaIndex + rowIndex
                                   : undefined
                             }
+                            cellFallback={cellFallback}
                           />
                         </TableRowPlacementContext>,
                       );
