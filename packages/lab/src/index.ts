@@ -446,3 +446,10 @@ export {
   type UseRefreshControlOptions,
   type UseRefreshControlResult,
 } from './RefreshControl';
+
+export {
+  useTablePrefetch,
+  type TablePrefetchRequest,
+  type TablePrefetchTrigger,
+  type UseTablePrefetchOptions,
+} from './TablePrefetch/useTablePrefetch';
