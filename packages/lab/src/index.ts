@@ -340,6 +340,12 @@ export * from './CircularProgress';
 export * from './ListInput';
 
 export {useTableInfinityVirtualization} from './TableInfinity/useTableInfinityVirtualization';
+export {
+  useTableHeatmapColumns,
+  type TableHeatmapColumn,
+  type TableHeatmapRamp,
+  type UseTableHeatmapColumnsOptions,
+} from './TableHeatmap/useTableHeatmapColumns';
 
 // LogStream — experimental streaming log viewer
 export {
