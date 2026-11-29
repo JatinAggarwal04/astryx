@@ -4,15 +4,19 @@
  * @file columnDrag.ts
  * @input A column's reorder handle, Core's public pan (createPanGesture),
  *   and the column reorder it moves the columns through (columnReorder.ts)
- * @output `createColumnDrag`: a column's drag along the inline axis. A line
- *   marks the drop place nearest the dragged column, the scroll area scrolls
- *   near its inline edges, and the drop reports the move once, at the release
+ * @output `createColumnDrag`: a column's drag along the inline axis. The
+ *   column dims and a preview of it follows the pointer
+ *   (columnReorderPreview.ts). A line marks the drop place nearest the
+ *   dragged column, the scroll area scrolls near its inline edges, and the
+ *   drop reports the move once, at the release
  * @position Internal to columnReorder.ts. It lives outside React and writes
- *   only the line and the scroll position while the pointer moves
+ *   only the preview, the line and the scroll position while the pointer
+ *   moves
  */
 
 import {createPanGesture} from '@astryxdesign/core';
 import {isRtlElement as isRtl} from '@astryxdesign/core/internal/touch';
+import {createColumnPreview, type ColumnPreview} from './columnReorderPreview';
 
 /** What a column drag reads from, and reports through, its reorder. */
 export interface ColumnDragHost {
@@ -63,6 +67,8 @@ interface Drag {
   /** The key of the column whose place the drop takes. */
   target: string;
   autoscroll: number | null;
+  /** The copy of the column that follows the pointer. */
+  readonly preview: ColumnPreview | null;
 }
 
 /** How near a scroll area's inline edge, in px, a drag scrolls it. */
@@ -99,11 +105,10 @@ export function createColumnDrag(host: ColumnDragHost): ColumnDrag {
     if (area == null || dragged < 0) {
       return;
     }
-    const center =
-      current.center +
-      current.translation +
-      area.scrollLeft -
-      current.scrollAtBegin;
+    const travel =
+      current.translation + area.scrollLeft - current.scrollAtBegin;
+    current.preview?.move(travel);
+    const center = current.center + travel;
     const bounds = host.boundsIn(slots.map(slot => slot.key));
     let candidate = dragged;
     let distance = Infinity;
@@ -179,6 +184,7 @@ export function createColumnDrag(host: ColumnDragHost): ColumnDrag {
       return;
     }
     const box = handle.getBoundingClientRect();
+    const header = host.headerOf(key);
     drag = {
       key,
       center: (source.left + source.right) / 2,
@@ -187,6 +193,10 @@ export function createColumnDrag(host: ColumnDragHost): ColumnDrag {
       translation: 0,
       target: key,
       autoscroll: null,
+      preview:
+        header instanceof HTMLTableCellElement
+          ? createColumnPreview(header, area)
+          : null,
     };
     // Column windowing keeps a focused column mounted while a drag scrolls
     // it away. A press does not focus a button in every browser.
@@ -201,6 +211,7 @@ export function createColumnDrag(host: ColumnDragHost): ColumnDrag {
     }
     drag = null;
     stopAutoscroll(current);
+    current.preview?.remove();
     host.hideLine();
     const order = host.keys();
     const from = order.indexOf(current.key);
@@ -247,6 +258,7 @@ export function createColumnDrag(host: ColumnDragHost): ColumnDrag {
     dispose: () => {
       if (drag != null) {
         stopAutoscroll(drag);
+        drag.preview?.remove();
         drag = null;
       }
     },

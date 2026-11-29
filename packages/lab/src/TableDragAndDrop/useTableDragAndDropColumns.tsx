@@ -457,8 +457,9 @@ function ColumnReorderHost({reorder}: {reorder: ColumnReorder}): ReactNode {
  * Makes a Table's columns reorderable by dragging and by keyboard. Each
  * column in `columnKeys` gets a reorder handle at the end of its header
  * cell, or at its start, as the reorderable's `handle.placement` says. A
- * mouse, a pen or a finger drags a column by its handle: a line marks where
- * it will land, and the columns move once, at the drop.
+ * mouse, a pen or a finger drags a column by its handle: its cells dim, a
+ * copy of them follows the pointer, a line marks where it will land, and the
+ * columns move once, at the drop.
  * Activating the handle without a drag turns on reorder mode: Left and
  * Right move the column one place at a time, mirrored in right-to-left, and
  * Escape ends the mode. Screen readers hear each move with the column's place

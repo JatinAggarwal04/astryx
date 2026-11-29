@@ -5,12 +5,12 @@
  * @input The Lab/TableDragAndDropColumns stories in a built Storybook, driven
  *   by a real Chromium mouse, keyboard and touch input (CDP)
  * @output Browser evidence that a column drags sideways by its header's
- *   handle: a line marks the drop between two header cells, and the columns
- *   move once, at the drop. A drag near the scroll area's edge scrolls it and
- *   drops past the columns mounted at its start. Reorder mode moves a column
- *   by keyboard, mirrored in right-to-left, keeps the focus on its handle and
- *   in view, shows the hint's buttons and announces each place. A pinned,
- *   kept column bounds the moves, and windowed columns stay windowed
+ *   handle: its cells dim, a preview of them follows the pointer, a line
+ *   marks the drop, and the columns move once, at the drop. A drag near the
+ *   scroll area's edge scrolls it and drops past the columns mounted at its
+ *   start. Reorder mode moves a column by keyboard, mirrored in
+ *   right-to-left, keeps the focus on its handle and in view, and announces
+ *   each place. Kept, pinned and windowed columns compose with it
  * @position Chromium proof for Lab's useTableDragAndDropColumns
  */
 
@@ -156,6 +156,82 @@ test('a drag released back on its handle drops the column in its place and turns
   await expect(page.getByTestId('order')).toHaveText(
     'title owner status due points',
   );
+});
+
+test("a drag dims the column's cells and moves a preview of them, with their widths and row heights, with the pointer; the drop removes it", async ({
+  page,
+}) => {
+  await openStory(page, 'lab-tabledraganddropcolumns--default');
+  const box = await handleOf(page, 'Owner').boundingBox();
+  if (box == null) {
+    throw new Error('The Owner handle must render.');
+  }
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 12, y, {steps: 3});
+  const start = await page.evaluate(
+    root =>
+      document.querySelectorAll(`${root} table`)[1]?.getBoundingClientRect()
+        .left ?? null,
+    ROOT,
+  );
+  await page.mouse.move(x + 112, y, {steps: 10});
+  const during = await page.evaluate(root => {
+    const [table, preview] = Array.from(
+      document.querySelectorAll<HTMLTableElement>(`${root} table`),
+    );
+    const header = Array.from(table.tHead?.rows[0].cells ?? []).find(cell =>
+      cell.textContent?.includes('Owner'),
+    );
+    if (preview == null || header == null) {
+      return null;
+    }
+    const source = Array.from(table.rows).map(
+      row => row.cells[header.cellIndex],
+    );
+    return {
+      hidden: preview.getAttribute('aria-hidden'),
+      inert: preview.inert,
+      opacity: getComputedStyle(preview).opacity,
+      left: preview.getBoundingClientRect().left,
+      text: Array.from(preview.rows).map(row => row.textContent?.trim()),
+      sourceText: source.map(cell => cell.textContent?.trim()),
+      widths: Array.from(preview.rows).map(row =>
+        Math.round(row.cells[0].getBoundingClientRect().width),
+      ),
+      sourceWidths: source.map(cell =>
+        Math.round(cell.getBoundingClientRect().width),
+      ),
+      heights: Array.from(preview.rows).map(row =>
+        Math.round(row.getBoundingClientRect().height),
+      ),
+      sourceHeights: source.map(cell =>
+        Math.round(cell.parentElement?.getBoundingClientRect().height ?? 0),
+      ),
+      sourceOpacity: source.map(cell => getComputedStyle(cell).opacity),
+    };
+  }, ROOT);
+  expect(during).not.toBeNull();
+  expect(during?.hidden).toBe('true');
+  expect(during?.inert).toBe(true);
+  expect(during?.opacity).toBe('0.6');
+  expect(during?.text).toEqual(during?.sourceText);
+  expect(during?.widths).toEqual(during?.sourceWidths);
+  expect(during?.heights).toEqual(during?.sourceHeights);
+  expect(new Set(during?.sourceOpacity)).toEqual(new Set(['0.6']));
+  // It follows the pointer's 100 px.
+  expect((during?.left ?? 0) - (start ?? 0)).toBeCloseTo(100, -1);
+  await page.mouse.up();
+  await expect(page.locator(`${ROOT} table`)).toHaveCount(1);
+  const after = await page.evaluate(root => {
+    const table = document.querySelector<HTMLTableElement>(`${root} table`);
+    return Array.from(table?.rows ?? []).flatMap(row =>
+      Array.from(row.cells).map(cell => getComputedStyle(cell).opacity),
+    );
+  }, ROOT);
+  expect(new Set(after)).toEqual(new Set(['1']));
 });
 
 test('reorder mode moves a column by keyboard, keeps the focus on its handle, shows the hint and a line at the edge it came in through, and announces each place', async ({
