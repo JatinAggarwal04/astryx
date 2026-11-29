@@ -3,12 +3,14 @@
 /**
  * @file TableDragAndDropColumns.a11y.chromium.spec.ts
  * @input The Lab/TableDragAndDropColumns stories in a built Storybook, driven
- *   by a real Chromium keyboard and mouse
- * @output Browser evidence that reorder mode moves a column by keyboard and
- *   by the hint's buttons, mirrored in right-to-left. It keeps the focus on
- *   the handle and the column in view, marks the edge it came in through
- *   with a line, and announces each place. Kept, pinned, revealed and
- *   windowed columns compose with it
+ *   by a real Chromium mouse, keyboard and touch input (CDP)
+ * @output Browser evidence that a column drags sideways by its header's
+ *   handle: a line marks the drop between two header cells, and the columns
+ *   move once, at the drop. A drag near the scroll area's edge scrolls it and
+ *   drops past the columns mounted at its start. Reorder mode moves a column
+ *   by keyboard, mirrored in right-to-left, keeps the focus on its handle and
+ *   in view, shows the hint's buttons and announces each place. A pinned,
+ *   kept column bounds the moves, and windowed columns stay windowed
  * @position Chromium proof for Lab's useTableDragAndDropColumns
  */
 
@@ -81,6 +83,80 @@ const lineAt = async (page: Page) =>
   }, ROOT);
 
 const scrollAreaOf = (page: Page) => page.locator(`${ROOT} [role="group"]`);
+
+test('a mouse drags a column by its handle: a line marks the drop between two header cells, and the columns move once, at the drop', async ({
+  page,
+}) => {
+  await openStory(page, 'lab-tabledraganddropcolumns--default');
+  const before = await headers(page);
+  expect(before.map(cell => cell.text)).toEqual([
+    'Task',
+    'Owner',
+    'Status',
+    'Due',
+    'Points',
+  ]);
+  const box = await handleOf(page, 'Owner').boundingBox();
+  if (box == null) {
+    throw new Error('The Owner handle must render.');
+  }
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 12, y, {steps: 3});
+  await page.mouse.move(x + 300, y, {steps: 10});
+  // The line stands at the end edge of Due, the column the drop passes.
+  const line = await lineAt(page);
+  expect(line?.center).toBeGreaterThanOrEqual(before[3].right - 2);
+  expect(line?.center).toBeLessThanOrEqual(before[3].right + 2);
+  expect(line?.height).toBeGreaterThan(150);
+  // Nothing moves until the drop.
+  await expect(page.getByTestId('order')).toHaveText(
+    'title owner status due points',
+  );
+  await page.mouse.up();
+  await expect(page.getByTestId('order')).toHaveText(
+    'title status due owner points',
+  );
+  expect((await headers(page)).map(cell => cell.text)).toEqual([
+    'Task',
+    'Status',
+    'Due',
+    'Owner',
+    'Points',
+  ]);
+  expect(await lineAt(page)).toBeNull();
+  await expect
+    .poll(() => announced(page))
+    .toContain('Dropped, position 4 of 5');
+});
+
+test('a drag released back on its handle drops the column in its place and turns on no reorder mode', async ({
+  page,
+}) => {
+  await openStory(page, 'lab-tabledraganddropcolumns--default');
+  const handle = handleOf(page, 'Owner');
+  const box = await handle.boundingBox();
+  if (box == null) {
+    throw new Error('The Owner handle must render.');
+  }
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y, {steps: 6});
+  await page.mouse.move(x, y, {steps: 6});
+  // The release on the handle also clicks it.
+  await page.mouse.up();
+  await expect
+    .poll(() => announced(page))
+    .toContain('Dropped, position 2 of 5');
+  await expect(handle).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByTestId('order')).toHaveText(
+    'title owner status due points',
+  );
+});
 
 test('reorder mode moves a column by keyboard, keeps the focus on its handle, shows the hint and a line at the edge it came in through, and announces each place', async ({
   page,
@@ -194,7 +270,7 @@ test('a handle the reorderable reveals shows while its header cell is hovered or
   await expect(handle).toHaveCSS('opacity', '1');
 });
 
-test('windowed columns stay windowed; reorder mode keeps a moving column in view and names unmounted neighbours', async ({
+test('windowed columns stay windowed; reorder mode keeps a moving column in view and names unmounted neighbours, and a drag near the edge scrolls and drops past the columns mounted at its start', async ({
   page,
 }) => {
   await openStory(page, 'lab-tabledraganddropcolumns--windowed-columns');
@@ -215,4 +291,89 @@ test('windowed columns stay windowed; reorder mode keeps a moving column in view
   await expect(handle).toBeInViewport();
   await page.keyboard.press('Escape');
   expect(await mounted()).toBeLessThan(20);
+
+  await scrollAreaOf(page).evaluate(area => {
+    area.scrollLeft = 0;
+  });
+  const mountedAtStart = await mounted();
+  const first = handleOf(page, 'Metric 1');
+  const box = await first.boundingBox();
+  const area = await scrollAreaOf(page).boundingBox();
+  if (box == null || area == null) {
+    throw new Error('The handle and the scroll area must render.');
+  }
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 12, y, {steps: 3});
+  await page.mouse.move(area.x + area.width - 8, y, {steps: 20});
+  await expect
+    .poll(() => scrollAreaOf(page).evaluate(element => element.scrollLeft))
+    .toBeGreaterThan(600);
+  await page.mouse.move(area.x + area.width / 2, y, {steps: 5});
+  await page.mouse.up();
+  await expect
+    .poll(() => announced(page))
+    .toMatch(/Dropped, position (\d+) of 60/);
+  const position = Number(
+    /Dropped, position (\d+) of 60/.exec(await announced(page))?.[1],
+  );
+  // Past the columns mounted when the drag began.
+  expect(position).toBeGreaterThan(mountedAtStart);
+  expect(await mounted()).toBeLessThan(20);
+});
+
+test.describe('on a touch screen', () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: {width: 390, height: 844},
+    deviceScaleFactor: 3,
+  });
+
+  test('a finger drags a column sideways by its handle', async ({
+    context,
+    page,
+  }) => {
+    await openStory(page, 'lab-tabledraganddropcolumns--default');
+    // The Task column scrolls away, so the drag stays clear of the edges.
+    await scrollAreaOf(page).evaluate(area => {
+      area.scrollLeft = 240;
+    });
+    const box = await handleOf(page, 'Owner').boundingBox();
+    const owner = await page
+      .locator(`${ROOT} thead th`, {hasText: 'Owner'})
+      .boundingBox();
+    const status = await page
+      .locator(`${ROOT} thead th`, {hasText: 'Status'})
+      .boundingBox();
+    if (box == null || owner == null || status == null) {
+      throw new Error('The handle and the headers must render.');
+    }
+    const cdp = await context.newCDPSession(page);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    const touch = (
+      type: 'touchStart' | 'touchMove' | 'touchEnd',
+      points: Array<{x: number; y: number}>,
+    ) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: points.map(point => ({...point, id: 1})),
+      });
+    await touch('touchStart', [{x, y}]);
+    // To the centre of Status, the place the drop takes.
+    const distance = owner.width / 2 + status.width / 2;
+    for (let step = 1; step <= 10; step++) {
+      await touch('touchMove', [{x: x + (distance * step) / 10, y}]);
+    }
+    await expect(page.getByTestId('order')).toHaveText(
+      'title owner status due points',
+    );
+    await touch('touchEnd', []);
+    await expect(page.getByTestId('order')).toHaveText(
+      'title status owner due points',
+    );
+  });
 });

@@ -26,6 +26,6 @@ export default {
   ],
   usage: {
     description:
-      "Reorders a Table's columns by keyboard and by taps. The handle turns on reorder mode: Left and Right move the column one place at a time, mirrored in right-to-left, and Escape or the handle again ends the mode. A hint below the handle offers the moves and Done as buttons, so a pointer or a finger can also reorder by taps. Screen readers hear each move with the column's place and its neighbours. With column windowing, the columns stay windowed, and each move and place counts every column in columnKeys. A pinned column keeps its pin as it moves; keep it in place with isReorderable when it must stay first.",
+      "Reorders a Table's columns by dragging and by keyboard. A mouse, a pen or a finger drags a column sideways by its handle: a line marks where it will land, the table scrolls when the pointer nears its edge, and the columns move once, at the drop. Without a drag, the handle turns on reorder mode: Left and Right move the column one place at a time, mirrored in right-to-left, and Escape or the handle again ends the mode. A hint below the handle offers the moves and Done as buttons, so a pointer or a finger can also reorder by taps. Screen readers hear each move with the column's place and its neighbours. With column windowing, the columns stay windowed, and each move and place counts every column in columnKeys. A pinned column keeps its pin as it moves; keep it in place with isReorderable when it must stay first.",
   },
 };

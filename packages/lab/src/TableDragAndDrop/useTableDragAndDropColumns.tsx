@@ -7,12 +7,12 @@
  * @input A reorderable object made by createReorderable, the keys of the
  *   columns it orders, and a Table's header cells
  * @output `useTableDragAndDropColumns`, a Table plugin that puts a reorder
- *   handle in the header cell of each of those columns. A column moves by
- *   keyboard or by the hint's buttons in reorder mode, and each move reports
+ *   handle in the header cell of each of those columns. A column drags by
+ *   its handle, or moves by keyboard in reorder mode, and each move reports
  *   its key and its index after the move among the keys
  * @position Lab Table plugin. Core's reorder session moves rows along the
  *   block axis only, so this plugin runs the same reorder mode, strings and
- *   hint along the inline axis
+ *   hint along the inline axis, with Core's public pan for the drag
  */
 
 import {
@@ -147,7 +147,7 @@ const styles = stylex.create({
     position: 'relative',
   },
   // The insertion line: it stands between two header cells, the full height
-  // of the table, while reorder mode marks a column's new place.
+  // of the table, while a drag or reorder mode marks a column's new place.
   line: {
     position: 'absolute',
     insetBlockStart: 0,
@@ -243,10 +243,16 @@ function messagesFrom(
     itemAt: position => t('@astryx.list.reorderItemAt', {position}),
     modeDone: (label, position, total) =>
       t('@astryx.list.reorderModeDone', {label, position, total}),
+    pickedUp: (position, total) =>
+      t('@astryx.list.reorderPickedUp', {position, total}),
+    dropped: (position, total) =>
+      t('@astryx.list.reorderDropped', {position, total}),
+    cancelled: (position, total) =>
+      t('@astryx.list.reorderCancelled', {position, total}),
   };
 }
 
-/** A column header's reorder handle: a toggle for reorder mode. */
+/** A column header's reorder handle: a toggle for reorder mode, and a drag. */
 function ColumnHandle({
   reorder,
   columnKey,
@@ -304,8 +310,8 @@ function ColumnHandle({
 type RevealProps = {className?: string; style?: CSSProperties};
 
 /**
- * Places a column that keeps its place in the order, for the announcements
- * of the moves beside it.
+ * Places a column that keeps its place in the order, for the drag's slots
+ * and the announcements of the moves beside it.
  */
 function FixedColumn({
   reorder,
@@ -448,10 +454,12 @@ function ColumnReorderHost({reorder}: {reorder: ColumnReorder}): ReactNode {
 }
 
 /**
- * Makes a Table's columns reorderable by keyboard and by taps. Each
+ * Makes a Table's columns reorderable by dragging and by keyboard. Each
  * column in `columnKeys` gets a reorder handle at the end of its header
- * cell, or at its start, as the reorderable's `handle.placement` says.
- * Activating the handle turns on reorder mode: Left and
+ * cell, or at its start, as the reorderable's `handle.placement` says. A
+ * mouse, a pen or a finger drags a column by its handle: a line marks where
+ * it will land, and the columns move once, at the drop.
+ * Activating the handle without a drag turns on reorder mode: Left and
  * Right move the column one place at a time, mirrored in right-to-left, and
  * Escape ends the mode. Screen readers hear each move with the column's place
  * and neighbours.
@@ -490,7 +498,7 @@ export function useTableDragAndDropColumns<T extends Record<string, unknown>>({
     });
     reorder.commit();
   });
-  // Ends reorder mode in progress as the plugin goes.
+  // Ends a drag or reorder mode in progress as the plugin goes.
   useLayoutEffect(() => () => reorder.dispose(), [reorder]);
 
   const {handle} = reorderableOptions(reorderable);

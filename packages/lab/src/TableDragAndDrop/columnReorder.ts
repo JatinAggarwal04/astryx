@@ -6,14 +6,16 @@
  *   keys
  * @output `createColumnReorder`: the reorder of a Table's columns along the
  *   inline axis. Reorder mode moves a column one place per arrow key or hint
- *   button. An insertion line marks the edge the column came in through, and
- *   every move reports once and announces once, after it lands
+ *   button, and a drag of its handle (columnDrag.ts) drops it once, at the
+ *   release. An insertion line marks the new place, and every move reports
+ *   once and announces once, after it lands
  * @position Internal to useTableDragAndDropColumns.tsx. It lives outside
  *   React, and a commit of the table lands its moves
  */
 
 import type {KeyboardEvent, RefObject} from 'react';
 import {isRtlElement as isRtl} from '@astryxdesign/core/internal/touch';
+import {createColumnDrag} from './columnDrag';
 import type {AnnounceFn} from '@astryxdesign/core/hooks';
 
 /** The strings the reorder announces, from the translator. */
@@ -28,6 +30,9 @@ export interface ColumnReorderMessages {
   refused: (label: string) => string;
   itemAt: (position: number) => string;
   modeDone: (label: string, position: number, total: number) => string;
+  pickedUp: (position: number, total: number) => string;
+  dropped: (position: number, total: number) => string;
+  cancelled: (position: number, total: number) => string;
 }
 
 /** The latest render's options, strings and announcer. */
@@ -207,6 +212,23 @@ export function createColumnReorder(hintId: string): ColumnReorder {
     });
   };
 
+  const drag = createColumnDrag({
+    keys,
+    headerOf,
+    scrollArea: () => scrollArea?.current ?? null,
+    boundsIn: order => boundsOf(movableIn(order)),
+    showLineAt,
+    hideLine,
+    announce,
+    pickedUp: (position, total) =>
+      configuration?.messages.pickedUp(position, total) ?? '',
+    dropped: (position, total) =>
+      configuration?.messages.dropped(position, total) ?? '',
+    cancelled: (position, total) =>
+      configuration?.messages.cancelled(position, total) ?? '',
+    report: move => report(move),
+  });
+
   const reorder: ColumnReorder = {
     hintId,
     configure: next => {
@@ -227,7 +249,10 @@ export function createColumnReorder(hintId: string): ColumnReorder {
       releases.get(key)?.();
       handles.set(key, element);
       labels = columnLabels;
+      const releaseDrag =
+        element instanceof HTMLButtonElement ? drag.attach(key, element) : null;
       const release = () => {
+        releaseDrag?.();
         if (handles.get(key) === element) {
           handles.delete(key);
           releases.delete(key);
@@ -330,9 +355,12 @@ export function createColumnReorder(hintId: string): ColumnReorder {
         modeKey = null;
         notify();
       }
-      placeModeLine();
+      if (!drag.isActive()) {
+        placeModeLine();
+      }
     },
     dispose: () => {
+      drag.dispose();
       if (pendingTimer != null) {
         clearTimeout(pendingTimer);
         pendingTimer = null;
